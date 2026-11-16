@@ -4683,8 +4683,8 @@ public struct LoRATrainer {
         guard let input = value[0] as? ProcessedInput, let imagePath = value[1] as? String else {
           continue
         }
-        guard let tensor = sessionStore.read(like: input.loadedImagePath) else { continue }
-        let shape = tensor.shape
+        guard let like = sessionStore.read(like: input.loadedImagePath) else { continue }
+        let shape = like.shape
         let latentsHeight = shape[1]
         let latentsWidth = shape[2]
         guard shape[3] == 128 else { continue }
@@ -4709,6 +4709,7 @@ public struct LoRATrainer {
               version: version))
         }
         timestep = Double(shift) * timestep / (1 + (Double(shift) - 1) * timestep)
+        guard let tensor = sessionStore.read(input.loadedImagePath) else { continue }
         let (zt, target) = graph.withNoGrad {
           let parameters = graph.variable(Tensor<FloatType>(from: tensor).toGPU(0))
           let noise = graph.variable(.CPU, .NHWC(1, latentsHeight, latentsWidth, 64), of: Float.self)
