@@ -3986,6 +3986,12 @@ private func runLoRATraining(context: DrawThingsCLIContext, _ options: LoRATrain
   guard !datasetInputs.isEmpty else {
     throw ValidationError("No dataset images found in '\(datasetDirectory)'.")
   }
+  // The trainer rejects Turbo too, but only after the dataset is encoded.
+  if modelSpecification.version == .qwenImage2_1,
+    modelSpecification.file.lowercased().contains("turbo")
+  {
+    throw ValidationError("Qwen Image 2.1 Turbo cannot be trained; use the base model.")
+  }
 
   context.print("Models directory: \(modelsDirectory.path)")
   context.print("Model: \(modelSpecification.file)")

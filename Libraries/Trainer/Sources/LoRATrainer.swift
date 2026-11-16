@@ -1031,16 +1031,19 @@ public struct LoRATrainer {
     let promptTemplate: (String) -> String = {
       "<|im_start|>system\nComprehend and analyze the provided prompt.<|im_end|>\n<|im_start|>user\n\($0.isEmpty ? " " : $0)<|im_end|>\n<|im_start|>assistant\n"
     }
-    let (_, zeroTokensRaw, _, _, _) = tokenizer.tokenize(
+    let (_, zeroTokensRaw, _, _, zeroTokenLengths) = tokenizer.tokenize(
       text: promptTemplate(" "), truncation: true, maxLength: paddedTextEncodingLength,
       paddingToken: nil, addSpecialTokens: false)
     let zeroTokens = Self.truncatedTokens(zeroTokensRaw, maxLength: paddedTextEncodingLength)
     guard let systemEnd = zeroTokens.firstIndex(of: 151_645) else { return nil }
     let promptPrefixLength = systemEnd + 2
-    // tokenLength counts the tokens kept after dropping the system message.
+    // tokenLength counts the tokens kept after dropping the system message. The tokenizer pads
+    // to maxLength, so take the unpadded length it reports rather than tokens.count.
     let zeroCaptionInput = ProcessedInput(
       imagePath: "", tokens: zeroTokens,
-      tokenLength: max(zeroTokens.count - promptPrefixLength, 1),
+      tokenLength: max(
+        min(Self.tokenLength(from: zeroTokenLengths, fallback: zeroTokens.count), zeroTokens.count)
+          - promptPrefixLength, 1),
       CLIPTokens: [], originalSize: (0, 0), cropTopLeft: (0, 0), targetSize: (0, 0),
       loadedImagePath: "")
     var processedInputs = [ProcessedInput]()
@@ -1080,14 +1083,16 @@ public struct LoRATrainer {
           encoder = tuple.1
           let imagePath = input.imageUrl.path
           store.write(imagePath, tensor: sample)
-          let (_, tokensRaw, _, _, _) = tokenizer.tokenize(
+          let (_, tokensRaw, _, _, tokenLengths) = tokenizer.tokenize(
             text: promptTemplate(input.caption), truncation: true,
             maxLength: paddedTextEncodingLength, paddingToken: nil, addSpecialTokens: false)
           let tokens = Self.truncatedTokens(tokensRaw, maxLength: paddedTextEncodingLength)
           processedInputs.append(
             ProcessedInput(
               imagePath: imagePath, tokens: tokens,
-              tokenLength: max(tokens.count - promptPrefixLength, 1),
+              tokenLength: max(
+                min(Self.tokenLength(from: tokenLengths, fallback: tokens.count), tokens.count)
+                  - promptPrefixLength, 1),
               CLIPTokens: [], originalSize: originalSize, cropTopLeft: cropTopLeft,
               targetSize: targetSize, loadedImagePath: imagePath))
           guard progressHandler(.imageEncoding, processedInputs.count) else {
@@ -4678,6 +4683,7 @@ public struct LoRATrainer {
     var ditEMALowerBoundWeights = [String: Tensor<Float>]()
     var ditEMAUpperBoundWeights = [String: Tensor<Float>]()
     while i < trainingSteps && !stopped {
+      let stepAtEpochStart = i
       dataFrame.shuffle()
       for value in dataFrame["0", "imagePath"] {
         guard let input = value[0] as? ProcessedInput, let imagePath = value[1] as? String else {
@@ -4817,6 +4823,14 @@ public struct LoRATrainer {
           break
         }
         if i >= trainingSteps { break }
+      }
+      // Every sample was skipped (missing or mismatched latents / text encodings, e.g. a session
+      // prepared by an older build). Another pass cannot do better, so stop rather than spin.
+      guard i > stepAtEpochStart || stopped else {
+        print(
+          "Qwen Image 2.1 training stopped at step \(i): no usable sample in the dataset. Re-prepare the training session."
+        )
+        break
       }
     }
   }
